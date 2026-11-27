@@ -1,5 +1,13 @@
 # Administrator guide
 
+## Private host access
+
+On the Hub host, start `.\runtime\python.exe -I -S -B app.py operator-console`, open `http://127.0.0.1:8766/` on that machine and sign in with the personal administrator account. The Data Management instructions below apply to this loopback console. Close it with Ctrl+C when finished. Team HTTPS sessions cannot be used as console sessions.
+
+For command-line publication, run these commands under the restricted Windows operator account. They use the host's private data directory permissions. First run `preview-source Inventory <workbook>` or `preview-source Connectivity <workbook>` with the bundled Python and app.py as in the README. Review the row and CI changes, then run `publish-source <preview-id>`. A failed preview retains the active generation. If a newer generation was published before confirmation, preview again.
+
+For Monitoring, the private console provides an interactive mapping editor. For a scripted import use `inspect-source <workbook>` to list sheet headers and supported fields, then `preview-source Monitoring <workbook> --mapping <file.json>`. The JSON is a list, for example `[{"sheet":"Operations","header":2,"fields":{"hostname":"Observed name","reason":"Operator note"}}]`. Substitute the exact sheet name, header row number and column names. The saved mapping is reused on subsequent imports when --mapping is omitted.
+
 ## Publish one source
 
 In **Data Management**, select the source card and its updated workbook. **Preview** validates the workbook and builds a candidate from this file and the other retained authoritative sources. Agents can continue searching while it builds. Compare added, changed and removed worksheet rows, CI identifiers, exception assertions and validation issue categories. Expand the change sample to see affected sheet names and row numbers. Row movements can appear as changes. Review the outcome with the data owner if a large part of the inventory disappears unexpectedly.

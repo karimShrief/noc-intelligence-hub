@@ -653,8 +653,8 @@ async function render() {
   main.replaceChildren();
   window.scrollTo(0, 0);
   try {
-    if (!state.stats.ready && route!=='manage') {add(main,heading('No inventory published','The administrator can preview and confirm a source in Data Management.'));return;}
-    if(route==='overview') overview();else if(route==='exceptions') exceptionsView(q);else if (route === 'explore' || route === 'services') searchView(route === 'services', q);else if (route === 'detail') await detail(q, epoch);else if (route === 'cables') cablesView(q);else if (route === 'check') checker();else if (route === 'topology') await topology(q, epoch);else if (route === 'quality') qualityView(q);else await manage();
+    if (!state.stats.ready && route!=='manage') {add(main,heading('No inventory published','The operator can publish the first workbook from the Hub host.'));return;}
+    if(route==='overview') overview();else if(route==='exceptions') exceptionsView(q);else if (route === 'explore' || route === 'services') searchView(route === 'services', q);else if (route === 'detail') await detail(q, epoch);else if (route === 'cables') cablesView(q);else if (route === 'check') checker();else if (route === 'topology') await topology(q, epoch);else if (route === 'quality') qualityView(q);else if(route==='manage' && !state.stats.readOnly) await manage();else go('overview');
   } catch (e) {
     if (epoch === state.epoch) add(main, empty(e.message));
   }
@@ -781,7 +781,7 @@ async function boot(){
   theme();
   try{
     state.stats=await api('status');state.signedOut=false;document.body.classList.remove('loginmode');
-    $('#identity').textContent=state.stats.user+' · '+(state.stats.readOnly?'NOC Agent':'NOC Administrator');$('#logout').hidden=false;
+    $('#identity').textContent=state.stats.user+' · '+(state.stats.readOnly?'Read-only':'NOC Administrator');$('#logout').hidden=false;
     clearTimeout(state.expiresTimer);state.expiresTimer=setTimeout(signIn,Math.max(0,state.stats.expires*1000-Date.now()));
     await render();
   }catch(e){if(!main.querySelector('.loginform'))main.replaceChildren(empty(e.message))}

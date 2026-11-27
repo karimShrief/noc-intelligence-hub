@@ -98,7 +98,7 @@ class Running:
         self.start()
         self.admin=Client(self.port);self.agent=Client(self.port);self.admin.signin('test-admin',self.ap);self.agent.signin('test-agent',self.rp)
     def start(self):
-        self.proc=subprocess.Popen([sys.executable,'-I','-S','-B',str(ROOT/'app.py'),'--config',str(self.cfg),'serve'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        self.proc=subprocess.Popen([sys.executable,'-I','-S','-B',str(ROOT/'app.py'),'--config',str(self.cfg),'operator-console','--port',str(self.port)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         for _ in range(160):
             if self.proc.poll() is not None:raise RuntimeError('Failed to start: '+str((self.data/'server.log').read_text() if (self.data/'server.log').exists() else 'see configuration'))
             try:

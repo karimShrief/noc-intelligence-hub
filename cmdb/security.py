@@ -41,7 +41,7 @@ def credentials(db,role,name,value,actor):
     else:db.execute('INSERT INTO account(username,role,salt,hash) VALUES(?,?,?,?)',(name.strip(),role,salt,hashed))
     audit(db,actor,'Configure account',role)
 
-def login(root,name,value,peer,ttl):
+def login(root,name,value,peer,ttl,audience):
     now=int(time.time())
     if not isinstance(name,str) or not isinstance(value,str) or len(name)>80 or len(value)>256:
         raise Denied(400,'Invalid login input.')
@@ -56,7 +56,7 @@ def login(root,name,value,peer,ttl):
         row=db.execute('SELECT * FROM account WHERE username=?',(name,)).fetchone()
     valid=hmac.compare_digest(password(value,row['salt'] if row else bytes(24)),row['hash'] if row else bytes(64))
     if not valid:raise Denied(401,'Invalid username or password.')
-    token=secrets.token_urlsafe(40)
+    token=audience+'.'+secrets.token_urlsafe(40)
     with control(root) as db:
         db.execute('BEGIN IMMEDIATE')
         if not db.execute('SELECT 1 FROM account WHERE id=? AND hash=?',(row['id'],row['hash'])).fetchone():raise Denied(401,'Sign in again.')

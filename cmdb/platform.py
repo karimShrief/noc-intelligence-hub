@@ -52,7 +52,9 @@ def statistics(db):
     return result
 
 class Platform:
-    def __init__(self,root,origin,session_hours):
+    def __init__(self,root,origin,session_hours,*,operator=False):
+        self.operator = operator
+        self.cookie = 'noc_operator' if operator else 'noc_session'
         self.root=root
         self.origin=origin.rstrip('/')
         self.host=urlsplit(self.origin).netloc.lower()
@@ -68,8 +70,11 @@ class Platform:
             raise Denied(403,'Use the application at its configured internal URL.')
         if method=='GET' and (path in ASSETS or path=='/health'):return {},''
         if method=='POST' and path=='/api/login':return {},''
+        if not self.operator and (path.startswith('/api/admin') or path in ('/manage', '/admin', '/api/import')):
+            raise Denied(404, 'Unknown page.')
         cookie=SimpleCookie();cookie.load(h.get('cookie',''))
-        t=cookie['noc_session'].value if 'noc_session' in cookie else ''
+        t=cookie[self.cookie].value if self.cookie in cookie else ''
+        if not t.startswith(self.cookie + '.'): t=''
         with control(self.root) as db:who=user(db,t)
         if (path.startswith('/api/admin') or path in ('/manage','/admin','/api/import')) and who['role']!='admin':
             raise Denied(403,'Administrator access required.')
@@ -96,13 +101,13 @@ class Platform:
         suffix='; Path=/; HttpOnly; SameSite=Strict'+('; Secure' if self.secure else '')
         if method=='POST':
             if path=='/api/login':
-                d=data();token=login(self.root,d.get('username'),d.get('password'),peer,self.ttl)
-                return b'{}','application/json',[('set-cookie','noc_session='+token+suffix)]
+                d=data();token=login(self.root,d.get('username'),d.get('password'),peer,self.ttl,self.cookie)
+                return b'{}','application/json',[('set-cookie',self.cookie+'='+token+suffix)]
             if path=='/api/logout':
                 with control(self.root) as db:
                     db.execute('DELETE FROM session WHERE token=?',(token_hash(t),))
                     if who['role']=='admin':audit(db,who['username'],'Sign out')
-                return b'{}','application/json',[('set-cookie','noc_session=; Max-Age=0'+suffix)]
+                return b'{}','application/json',[('set-cookie',self.cookie+'=; Max-Age=0'+suffix)]
             if path.startswith('/api/admin/'):
                 action=path.split('/')[-1]
                 try:return self.admin(action,q,h,body,who,data)
@@ -120,7 +125,7 @@ class Platform:
                         'accounts':queries.rows(db,'SELECT username,role FROM account ORDER BY role'),
                         'reviews':queries.rows(db,'SELECT * FROM review WHERE generation=? ORDER BY rowid DESC',(repo.active(db),))}
         with control(self.root) as db:g=repo.active(db)
-        base={'readOnly':who['role']!='admin','user':who['username'],'role':who['role'],'expires':who['expires'],'token':who['csrf'],'snapshot':g,'ready':bool(g)}
+        base={'readOnly':not self.operator or who['role']!='admin','user':who['username'],'role':who['role'],'expires':who['expires'],'token':who['csrf'],'snapshot':g,'ready':bool(g)}
         if path=='/api/session':return base
         if path=='/api/status':
             if not g:return base

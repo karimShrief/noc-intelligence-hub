@@ -1,43 +1,38 @@
 # NOC Intelligence Hub
 
-A centrally hosted operational CMDB for NOC agents. The Windows x64 host runs the Python application and SQLite databases. Agents sign in using their browser. The operator controls inventory, connectivity and monitoring exception imports. Website backend ownership, investigation paths and workbook-row evidence are available to both account roles.
+NOC staff sign in to an internal HTTPS site and search one published SQLite inventory. Both accounts have read-only access on the team URL. The host operator privately publishes inventory, connectivity and monitoring workbooks. New searches see each completed publication. Open screens check for updates every 30 seconds.
 
-## Install on an internal Windows server
+## Run the Hub on the same internal IP
 
-In an elevated Windows PowerShell window, clone this repository to a restricted local directory and open it. Git for Windows is required on the staging server. The repository includes the server runtime and its application dependencies.
+On a Windows x64 host, use an elevated Windows PowerShell prompt. Git for Windows is required. Python and the application dependencies are bundled.
 
 ```powershell
 git clone https://github.com/karimShrief/noc-intelligence-hub.git C:\Apps\noc-intelligence-hub
 cd C:\Apps\noc-intelligence-hub
+# For an existing checkout, use git pull --ff-only in that folder instead of cloning.
 
-# Set this to the LAN IP assigned to the staging machine.
-$ServerIP = Read-Host 'Staging IPv4 address'
-
-# Existing V2 installation: stop its old CMDB process, then reuse its exact data directory.
-.\Network.ps1 Install -ServerIP $ServerIP -PreviousConfig 'C:\Previous-CMDB\server.json'
-
-# For a fresh database use this instead:
-# .\Network.ps1 Install -ServerIP $ServerIP
+$ip = Read-Host 'IPv4 address assigned to the Hub host'
+.\Network.ps1 Install -ServerIP $ip -CertificateFile C:\NOC-TLS\hub-chain.pem -PrivateKeyFile C:\NOC-TLS\hub.key
 ```
 
-Replace the previous configuration path with your actual file. Stop only the previous instance of this CMDB when switching. The installer uses TCP **8081**. The application already listening on **8080** can continue running.
+Supply your own PEM certificate chain and its matching service-readable, unencrypted PEM key. Keep the key in a restricted directory outside Git. The certificate needs the exact IP as an **IP Address** subject alternative name. The host and NOC browsers must trust its issuer. The default port is **443**. If occupied, add `-Port 8443` and include `:8443` in the browser address.
 
-The installer creates a machine-local server.json, binds to 0.0.0.0, configures a scoped inbound Windows Firewall rule and registers a startup task running as Local Service. Existing accounts, hashes, sessions and imported data are loaded from the chosen V2 data directory. New databases prompt for two account credentials. Store the previous installation and its data until migration is verified. For V1 migrations, install into an empty V2 directory, then use the existing migrate-v1 CLI documented in the administration guide.
+For a fresh installation, enter your personal operator credentials and the shared NOC viewer credentials when prompted. The installer binds to the chosen address, configures a scoped firewall rule and starts the background Windows task. Open `https://<your-IP>/` on a NOC PC. SQLite and the source workbooks stay on the host.
+
+## Update inventory
+
+From a restricted host account with write access to the private data directory, preview a workbook, check its changes, then publish its preview ID.
 
 ```powershell
-.\Network.ps1 Status
-.\Network.ps1 Start
-.\Network.ps1 Restart
-.\Network.ps1 Update
+.\runtime\python.exe -I -S -B app.py preview-source Inventory "D:\NOC\Inventory.xlsx"
+.\runtime\python.exe -I -S -B app.py publish-source <preview-id>
 ```
 
-Agents open **http://SERVER_IP:8081/**. Both login and data requests must use that exact origin. Direct HTTP sends credentials, session cookies and CMDB content without transport encryption. Use only on an approved, protected internal network. Preserve the HTTPS proxy deployment option for environments requiring TLS.
+Substitute the printed ID for `<preview-id>`. The same commands support `Connectivity` and `Monitoring`. If you prefer the existing workbook mapping and preview screens, start `.\runtime\python.exe -I -S -B app.py operator-console` on the host and open `http://127.0.0.1:8766/` there. Sign in with your personal operator account and close the console when finished. The team site has no administrative API access, including when you use your personal login there.
 
-## Contents
+- [Windows deployment, HTTPS and workstation checks](docs/WINDOWS-DEPLOYMENT.md)
+- [Workbook updates, mapping and recovery](docs/ADMINISTRATOR.md)
+- [NOC agent workflow](docs/NOC-AGENT.md)
+- [Source and reconciliation rules](docs/DATA-RULES.md)
 
-- [Deployment, network validation and update guide](docs/WINDOWS-DEPLOYMENT.md)
-- [Administrator guide](docs/ADMINISTRATOR.md) and [agent guide](docs/NOC-AGENT.md)
-- [CMDB source and reconciliation rules](docs/DATA-RULES.md)
-- [LAN test results](docs/LAN-TESTS.txt) and [original V2 acceptance evidence](docs/ACCEPTANCE.md)
-
-The public Git history contains application code, dependencies, documentation and synthetic tests. Staging configuration, operational workbooks, databases, audit records and backups belong on the host. Git updates run independently of source-data refreshes.
+Keep operational workbooks, certificate keys, server configuration, backups and live databases outside version control.

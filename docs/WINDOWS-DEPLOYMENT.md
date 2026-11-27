@@ -1,48 +1,36 @@
-# Central Windows deployment on TCP 8081
+# Windows deployment
 
-## First install
+## Prepare HTTPS
 
-Use an approved Windows x64 server with Windows PowerShell 5.1 or later and Git. Clone the code to a local folder writable only by trusted deployment administrators. Use the elevated installation command in the README. The startup task uses the built-in Local Service identity, receives read/execute permissions on the application and modify access on its private data directory. New data directories grant access to SYSTEM, Administrators and Local Service. When reusing existing data, review existing ACLs. Use a dedicated service identity under your Windows team's controls where isolation from other Local Service processes is required.
+Use an assigned, stable IPv4 address on the Windows host. Obtain a PEM server certificate with this exact IP in the IP Address subject alternative name, its issuer chain and its matching unencrypted PEM private key. Store these in a restricted local directory outside the application checkout. The service reads both files at startup. The team never needs the private key. Install the issuer's public trust chain through your normal managed-device process if the host or workstations do not already trust it.
 
-For an existing V2 deployment, back up its database, stop the old CMDB task or foreground process, and pass the old server.json via -PreviousConfig. That option resolves relative data paths against the old file. Existing account names and passwords continue to work. Keep the old scheduled task stopped and disable its startup trigger after the cutover so that reboot cannot start two writers. The separate site on 8080 has its own lifecycle.
+Run the Install command from the README. A scoped Windows Firewall rule permits the configured port on Domain and Private profiles for LocalSubnet. For routed NOC workstations, pass the approved source CIDRs through `-AgentNetworks`. The network path must permit the selected port. Use `-Port` for an alternative to 443. The application serves TLS directly.
 
-On a fresh installation the default data directory is under %ProgramData%\NOC-Intelligence-Hub\data. Override with -DataDir for a dedicated local volume. To import a V1 administrator dataset into a new V2 instance, run the following from the clone after account initialization and before publishing any new source:
+## Existing installation
 
-```powershell
-.\Network.ps1 Stop
-.\runtime\python.exe -I -S -B app.py migrate-v1 "D:\Previous-Admin\data"
-.\Network.ps1 Start
-```
+Finish any active import and take a backup of the private data directory. For the first transition from HTTP, pull the new code with `git pull --ff-only`, then run Install with the host IP, certificate and key. An existing server.json supplies its data directory and session lifetime. The existing scheduled task and firewall rule identifiers are reused, including their legacy 8081 names. The task restarts on the new endpoint and the rule is updated to its new port. Previous sessions require a fresh sign-in. The changes do not move any other application on the host.
 
-## Agent connectivity
+For data from a different checkout, stop its Hub process and pass `-PreviousConfig` with its server.json. Keep the old task stopped after cutover. New installations default to `%ProgramData%\NOC-Intelligence-Hub\data`. Supply `-DataDir` to choose another local directory. Keep data and backups accessible only to the operator, system administrators and the service identity. Existing folder permissions are retained when reusing data.
 
-The browser URL uses the server's actual private IPv4 address and port 8081. The wildcard is the listening interface, not a browser address. The firewall rule applies only to the server's chosen interface address and the application executable, on Domain and Private profiles. The default source scope is LocalSubnet. For routed NOC VLANs or a VPN, install or rerun Install with -AgentNetworks and the actual approved IP or CIDR ranges. An upstream firewall or VLAN ACL may also require a rule from those networks to the staging IP on TCP 8081. Do not publish a public NAT or Internet-facing rule.
-
-From a workstation on the approved network, substitute the server value below:
+## Verify from a team workstation
 
 ```powershell
-$ServerIP = Read-Host 'Staging IPv4 address'
-Test-NetConnection $ServerIP -Port 8081
-Invoke-RestMethod "http://${ServerIP}:8081/health"
-Start-Process "http://${ServerIP}:8081/"
+$ip = Read-Host 'Hub IPv4 address'
+Test-NetConnection $ip -Port 443
+Invoke-RestMethod "https://$ip/health"
+Start-Process "https://$ip/"
 ```
 
-The TCP result should show TcpTestSucceeded=True. Health should return status=ok. Sign in as the shared agent, search a known CI and verify that Data Management is hidden. After a controlled restart, look up the same CI and its source record. Repeat from the workstation after disconnecting the administrator's RDP session. The task starts at boot; a staging reboot test verifies your local Windows task policy.
+Use the configured port in both commands and URLs if it differs from 443. Health should return `ok` with normal certificate verification. Sign in with the shared viewer and search a known CI. Confirm that Data Management is absent. After a private workbook publication, check the same record again. The Windows startup task continues serving when the operator signs out.
 
-## Routine commands and updates
+## Operate the background task
 
 ```powershell
 .\Network.ps1 Status
-.\Network.ps1 Stop
-.\Network.ps1 Start
 .\Network.ps1 Restart
 .\Network.ps1 Update
 ```
 
-Run mutations from elevated PowerShell. Finish active imports before maintenance. Update requires a clean tracked worktree on main and a fast-forward from origin/main. It fetches before stopping the task, leaves the central data directory and ignored configuration in place, validates the new config, then checks the restarted server. A failed code update attempts to restore the previous commit and restart it. Future releases that change the data schema must include their own data upgrade and recovery instructions. Back up through the admin interface and maintain an approved off-host backup.
+Start and Stop are also available. Update fast-forwards a clean main checkout, validates its local config and checks the restarted service. A failed code update attempts to restore the previous commit. If a fresh installation fails its health check, inspect server.log in the data directory, the task status, the IP/port binding and certificate trust on the host. Renew the certificate before expiry and restart the task to load it.
 
-The server log and SQLite state are in the configured data_dir. The Control database stores accounts and audit history. The generations directory holds operational snapshots. Use the original admin/agent guides for imports, reconciliation and account recovery.
-
-## Transport and access controls
-
-HTTP is enabled only when the local server config opts in with internal_http=true and an explicit private IPv4 origin. The listener retains exact Host and Origin checks, session authentication, CSRF checks and role authorization. HTTP lacks encryption. A network observer with access to the traffic could obtain a password or session cookie. TLS deployments can keep a separate private or loopback backend, disable internal_http and configure the exact HTTPS origin at an approved reverse proxy. This LAN installer manages the direct HTTP mode.
+The team service opens the operational SQLite snapshots in read-only mode. The separate control database remains writable for logins, session expiry and audit. Private imports use a host process and publish a validated generation atomically. The optional operator console binds exclusively to 127.0.0.1. Keep that console local and point any reverse proxy only at the team service.

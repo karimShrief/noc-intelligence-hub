@@ -34,7 +34,15 @@ jobs:
                   security.credentials(db, role, role, secrets.token_urlsafe(32), 'CI')
           '@ | .\runtime\python.exe -I -S -B -
           if ($LASTEXITCODE -ne 0) { throw 'Could not prepare synthetic accounts.' }
-          .\Network.ps1 Install -ServerIP $address -AgentNetworks @($address) -DataDir $env:NOC_TEST_DATA
+          $cert = Join-Path $env:RUNNER_TEMP 'hub-smoke.pem'
+          $key = Join-Path $env:RUNNER_TEMP 'hub-smoke.key'
+          $der = Join-Path $env:RUNNER_TEMP 'hub-smoke.cer'
+          openssl req -x509 -newkey rsa:2048 -nodes -subj "/CN=Hub CI" -days 1 -addext "subjectAltName=IP:$address" -keyout $key -out $cert
+          if ($LASTEXITCODE -ne 0) { throw 'Certificate generation failed.' }
+          openssl x509 -in $cert -outform DER -out $der
+          if ($LASTEXITCODE -ne 0) { throw 'Certificate conversion failed.' }
+          Import-Certificate -FilePath $der -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+          .\Network.ps1 Install -ServerIP $address -Port 8443 -CertificateFile $cert -PrivateKeyFile $key -AgentNetworks @($address) -DataDir $env:NOC_TEST_DATA
           .\Network.ps1 Restart
           .\Network.ps1 Status
           .\Network.ps1 Stop
