@@ -240,7 +240,7 @@ class Central(unittest.TestCase):
         source=self.folder/'legacy';build(source,self.src)
         meta=current(source)
         # Construct a legacy schema by removing only V2 additions from this fictional snapshot.
-        with sqlite3.connect(source/meta['database']) as db:
+        with contextlib.closing(sqlite3.connect(source/meta['database'])) as db, db:
             for t in ('operational_comment','responsibility','lifecycle_conflict','inventory_status','cable_label','exception_evidence','monitoring_exception'):db.execute('DROP TABLE '+t)
             before=[tuple(db.execute('SELECT COUNT(*) FROM '+t).fetchone()) for t in ('ci','edge','proof','origin','alias')]
         dest=self.folder/'migration';security.initialize(dest);repo.migrate(dest,source,'test')
