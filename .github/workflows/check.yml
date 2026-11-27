@@ -1,0 +1,40 @@
+name: Windows regression
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse Windows deployment commands
+        shell: powershell
+        run: |
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path Network.ps1).Path, [ref]$null, [ref]$parseErrors) | Out-Null
+          if ($parseErrors) { throw ($parseErrors -join [Environment]::NewLine) }
+      - name: Test using bundled server runtime and synthetic data
+        shell: powershell
+        run: .\runtime\python.exe -I -S -B -m unittest discover -s tests -v
+      - name: Smoke test the Windows startup task on the runner's own address
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $address = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1).IPv4Address.IPAddress
+          $env:NOC_TEST_DATA = Join-Path $env:ProgramData 'CMDB-Runner-Fixture'
+          @'
+          import os, secrets, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd()))
+          from cmdb import security
+          data = Path(os.environ['NOC_TEST_DATA'])
+          security.initialize(data)
+          with security.control(data) as db:
+              for role in ('admin', 'agent'):
+                  security.credentials(db, role, role, secrets.token_urlsafe(32), 'CI')
+          '@ | .\runtime\python.exe -I -S -B -
+          if ($LASTEXITCODE -ne 0) { throw 'Could not prepare synthetic accounts.' }
+          .\Network.ps1 Install -ServerIP $address -AgentNetworks @($address) -DataDir $env:NOC_TEST_DATA
+          .\Network.ps1 Restart
+          .\Network.ps1 Status
+          .\Network.ps1 Stop

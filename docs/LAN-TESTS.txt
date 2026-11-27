@@ -1,0 +1,46 @@
+test_01_auth_role_csrf (test_central.Central.test_01_auth_role_csrf) ... ok
+test_02_sessions (test_central.Central.test_02_sessions) ... ok
+test_03_comments_search_ownership (test_central.Central.test_03_comments_search_ownership) ... ok
+test_04_lifecycle (test_central.Central.test_04_lifecycle) ... ok
+test_05_labels (test_central.Central.test_05_labels) ... ok
+test_06_monitoring (test_central.Central.test_06_monitoring) ... ok
+test_07_analysis (test_central.Central.test_07_analysis) ... ok
+test_08_refresh_rollback_concurrency (test_central.Central.test_08_refresh_rollback_concurrency) ... ok
+test_09_stability_and_integrity (test_central.Central.test_09_stability_and_integrity) ... ok
+test_10_migration (test_central.Central.test_10_migration) ... ok
+test_11_workbook_bounds (test_central.Central.test_11_workbook_bounds) ... ok
+test_12_alternative_paths_and_review_filters (test_central.Central.test_12_alternative_paths_and_review_filters) ... ok
+test_13_change_credentials (test_central.Central.test_13_change_credentials) ... ok
+test_14_bound_host_and_secure_cookie (test_central.Central.test_14_bound_host_and_secure_cookie) ... ok
+test_15_ambiguous_identity_and_literal_search (test_central.Central.test_15_ambiguous_identity_and_literal_search) ... ok
+test_16_printer_metadata_and_repeated_comments (test_central.Central.test_16_printer_metadata_and_repeated_comments) ... ok
+test_internal_origin_constraints (test_lan.LanDeployment.test_internal_origin_constraints) ... ok
+test_shared_listener_persistence (test_lan.LanDeployment.test_shared_listener_persistence) ... ok
+test_bad_update_atomic (test_regression.HubTests.test_bad_update_atomic) ... ok
+test_cable_flags (test_regression.HubTests.test_cable_flags) ... ok
+test_changed_update_replaces_removed_rows (test_regression.HubTests.test_changed_update_replaces_removed_rows) ... ok
+test_corroborated_esxi_chassis (test_regression.HubTests.test_corroborated_esxi_chassis) ... ok
+test_foreign_keys_and_integrity (test_regression.HubTests.test_foreign_keys_and_integrity) ... ok
+test_identifier_boundaries (test_regression.HubTests.test_identifier_boundaries) ... ok
+test_indirect_and_depth (test_regression.HubTests.test_indirect_and_depth) ... ok
+test_key_from_rendered_theme_and_unknown_fill (test_regression.HubTests.test_key_from_rendered_theme_and_unknown_fill) ... ok
+test_legacy_snapshot_rebuilds_from_archived_sources (test_regression.HubTests.test_legacy_snapshot_rebuilds_from_archived_sources) ... ok
+test_merged_dept (test_regression.HubTests.test_merged_dept) ... ok
+test_missing_required_sheet_preserves_current (test_regression.HubTests.test_missing_required_sheet_preserves_current) ... ok
+test_noop_reimport_and_duplicate_row (test_regression.HubTests.test_noop_reimport_and_duplicate_row) ... ok
+test_originals_preserved (test_regression.HubTests.test_originals_preserved) ... ok
+test_rack_serial_join (test_regression.HubTests.test_rack_serial_join) ... ok
+test_reciprocal_evidence (test_regression.HubTests.test_reciprocal_evidence) ... ok
+test_reordered_headers (test_regression.HubTests.test_reordered_headers) ... ok
+test_search (test_regression.HubTests.test_search) ... ok
+test_unique_primary_excludes_retired (test_regression.HubTests.test_unique_primary_excludes_retired) ... ok
+test_unresolved_ambiguous_vip_range (test_regression.HubTests.test_unresolved_ambiguous_vip_range) ... ok
+test_virtualization_and_storage (test_regression.HubTests.test_virtualization_and_storage) ... ok
+test_website_backend_range_and_node_details (test_regression.HubTests.test_website_backend_range_and_node_details) ... ok
+test_withheld_destination_does_not_bridge (test_regression.HubTests.test_withheld_destination_does_not_bridge) ... ok
+test_writer_exclusion (test_regression.HubTests.test_writer_exclusion) ... ok
+
+----------------------------------------------------------------------
+Ran 41 tests in 8.794s
+
+OK

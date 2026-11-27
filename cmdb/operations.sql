@@ -1,0 +1,12 @@
+CREATE TABLE operational_comment(ci TEXT REFERENCES ci,record INTEGER REFERENCES record,body TEXT NOT NULL,PRIMARY KEY(ci,record));
+CREATE TABLE responsibility(ci TEXT REFERENCES ci,record INTEGER REFERENCES record,field TEXT,category TEXT,value TEXT,PRIMARY KEY(ci,record,field));
+CREATE INDEX responsibility_ci ON responsibility(ci,category);
+CREATE TABLE lifecycle_conflict(active TEXT REFERENCES ci,historical TEXT REFERENCES ci,basis TEXT,PRIMARY KEY(active,historical));
+CREATE INDEX lifecycle_history ON lifecycle_conflict(historical);
+CREATE TABLE inventory_status(ci TEXT PRIMARY KEY REFERENCES ci,state TEXT NOT NULL);
+CREATE TABLE cable_label(record INTEGER PRIMARY KEY REFERENCES cable,status TEXT NOT NULL);
+CREATE INDEX cable_label_status ON cable_label(status);
+CREATE TABLE monitoring_exception(id TEXT PRIMARY KEY,ci TEXT REFERENCES ci,state TEXT NOT NULL,identity TEXT,category TEXT,scope TEXT,reason TEXT,tool TEXT,interface TEXT,component TEXT,team TEXT,approval TEXT,requester TEXT,effective TEXT,expires TEXT,remarks TEXT,body TEXT NOT NULL);
+CREATE INDEX monitoring_ci ON monitoring_exception(ci);
+CREATE INDEX monitoring_match ON monitoring_exception(state);
+CREATE TABLE exception_evidence(exception TEXT REFERENCES monitoring_exception,record INTEGER REFERENCES record,PRIMARY KEY(exception,record));
