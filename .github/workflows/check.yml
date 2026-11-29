@@ -49,6 +49,20 @@ jobs:
           .\Network.ps1 Stop
           .\Network.ps1 Install -InternalHttp -ServerIP $address -Port 8081
           if ((Invoke-RestMethod "http://${address}:8081/health").status -ne 'ok') { throw 'HTTP listener failed.' }
+          @'
+          import os, sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd() / 'tests'))
+          from test_central import fixtures
+          from cmdb import repository
+          root = Path(os.environ['NOC_TEST_DATA'])
+          with tempfile.TemporaryDirectory() as tmp:
+              _, book = fixtures(Path(tmp))['Inventory']
+              preview = repository.preview(root, 'Inventory', book.name, book, None, 'CI operator')
+              repository.apply(root, preview['preview'], 'CI operator')
+          '@ | .\runtime\python.exe -I -S -B -
+          if ($LASTEXITCODE -ne 0) { throw 'Operator publication failed.' }
+          if ((Invoke-RestMethod "http://${address}:8081/health").status -ne 'ok') { throw 'Local Service cannot read the published snapshot.' }
           $filter = Get-NetFirewallRule -Name 'NOC-Hub-CMDB-8081' | Get-NetFirewallPortFilter
           if ($filter.LocalPort -ne '8443') { throw 'HTTP installation changed the existing firewall rule.' }
           .\Network.ps1 Stop

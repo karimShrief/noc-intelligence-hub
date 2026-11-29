@@ -62,8 +62,15 @@ def build(root,inputs):
     root.mkdir(parents=True,exist_ok=True)
     with writer_lock(root):
         old=current(root)
-        with tempfile.TemporaryDirectory(dir=root) as temp:
-            stage=Path(temp)
+        with contextlib.ExitStack() as cleanup:
+            if os.name == 'nt':
+                # Renamed files retain their ACL. Inherit the restricted data
+                # directory ACL so Local Service can read the operator's snapshot.
+                stage = root / ('.build-' + uuid.uuid4().hex)
+                stage.mkdir()
+                cleanup.callback(shutil.rmtree, stage)
+            else:
+                stage = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=root)))
             books={}
             staged={}
             for role in ('Inventory','Connectivity','Monitoring'):
