@@ -7,6 +7,7 @@ param(
     [string[]]$AgentNetworks = @('LocalSubnet'),
     [string]$DataDir,
     [ValidateRange(1,65535)][int]$Port = 443,
+    [switch]$InternalHttp,
     [string]$CertificateFile,
     [string]$PrivateKeyFile,
     [string]$PreviousConfig
@@ -54,7 +55,7 @@ function Wait-Healthy {
         } catch { }
         Start-Sleep -Milliseconds 500
     }
-    throw 'The staging task did not pass its HTTPS health check (verify the certificate chain and IP on this host). Inspect the task result and server.log in the data directory.'
+    throw 'The staging task did not pass its health check. Inspect the task result and server.log in the data directory.'
 }
 function Stop-Hub {
     $t = Assert-Task
@@ -70,7 +71,7 @@ function Stop-Hub {
 function Start-Hub {
     $t = Assert-Task
     if ($t.State -ne 'Running') {
-        if (Get-NetTCPConnection -State Listen -LocalAddress @((Read-Settings).bind, '0.0.0.0', '::') -LocalPort (Read-Settings).port -ErrorAction SilentlyContinue) { throw 'The configured HTTPS address already has a listener.' }
+        if (Get-NetTCPConnection -State Listen -LocalAddress @((Read-Settings).bind, '0.0.0.0', '::') -LocalPort (Read-Settings).port -ErrorAction SilentlyContinue) { throw 'The configured address already has a listener.' }
         Start-ScheduledTask -TaskName $taskName
     }
     Wait-Healthy
@@ -97,6 +98,8 @@ if (!$admin.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { 
 switch ($Action) {
  'Install' {
     if (!$ServerIP) { throw 'Supply -ServerIP with this server IPv4 address.' }
+    if ($InternalHttp -and ($CertificateFile -or $PrivateKeyFile -or $PSBoundParameters.ContainsKey('AgentNetworks'))) { throw 'Internal HTTP reuses existing network access. Omit certificate and firewall parameters.' }
+    if ($InternalHttp -and !$PSBoundParameters.ContainsKey('Port')) { $Port = 8081 }
     $ip = $ServerIP.IPAddressToString
     if (!(Get-NetIPAddress -IPAddress $ip -AddressFamily IPv4 -ErrorAction SilentlyContinue)) { throw 'The supplied IPv4 address is not assigned to this server.' }
     $currentTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
@@ -115,9 +118,9 @@ switch ($Action) {
     if (Test-Path $config) {
         $saved = Read-Settings
         if ($DataDir -and ([IO.Path]::GetFullPath($DataDir) -ne [IO.Path]::GetFullPath($saved.data_dir))) { throw 'Existing installation points to another data directory.' }
-        if (!$CertificateFile) { $CertificateFile = $saved.tls_cert }
-        if (!$PrivateKeyFile) { $PrivateKeyFile = $saved.tls_key }
-        if (!$PSBoundParameters.ContainsKey('Port') -and $saved.tls_cert) { $Port = $saved.port }
+        if (!$InternalHttp -and !$CertificateFile) { $CertificateFile = $saved.tls_cert }
+        if (!$InternalHttp -and !$PrivateKeyFile) { $PrivateKeyFile = $saved.tls_key }
+        if (!$PSBoundParameters.ContainsKey('Port') -and (($InternalHttp -and $saved.internal_http) -or (!$InternalHttp -and $saved.tls_cert))) { $Port = $saved.port }
         $DataDir = $saved.data_dir
     }
     $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -in @($ip, '0.0.0.0', '::') })
@@ -128,23 +131,31 @@ switch ($Action) {
     if (!$DataDir) { $DataDir = Join-Path $env:ProgramData 'NOC-Intelligence-Hub\data' }
     $DataDir = [IO.Path]::GetFullPath($DataDir)
     if ($DataDir -eq $root -or $DataDir.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase) -or $DataDir.StartsWith('\\')) { throw 'Select a local data directory outside the Git checkout.' }
-    if (!$CertificateFile -or !$PrivateKeyFile) { throw 'Supply -CertificateFile and -PrivateKeyFile (PEM) for the HTTPS listener.' }
-    $cert = (Resolve-Path -LiteralPath $CertificateFile).Path
-    $key = (Resolve-Path -LiteralPath $PrivateKeyFile).Path
-    foreach ($file in @($cert,$key)) {
-        if ($file.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Keep TLS files in a restricted directory outside the Git checkout.' }
+    $cert = $null
+    $key = $null
+    $tlsFiles = @()
+    if ($InternalHttp) {
+        $origin = if ($Port -eq 80) { "http://$ip" } else { "http://${ip}:$Port" }
+    } else {
+        if (!$CertificateFile -or !$PrivateKeyFile) { throw 'Supply -CertificateFile and -PrivateKeyFile (PEM) for the HTTPS listener.' }
+        $cert = (Resolve-Path -LiteralPath $CertificateFile).Path
+        $key = (Resolve-Path -LiteralPath $PrivateKeyFile).Path
+        foreach ($file in @($cert,$key)) {
+            if ($file.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Keep TLS files in a restricted directory outside the Git checkout.' }
+        }
+        $origin = if ($Port -eq 443) { "https://$ip" } else { "https://${ip}:$Port" }
+        $tlsFiles = @($cert,$key)
     }
-    $origin = if ($Port -eq 443) { "https://$ip" } else { "https://${ip}:$Port" }
     $hours = if ($saved) { $saved.session_hours } elseif ($oldSettings) { $oldSettings.session_hours } else { 8 }
     $next = Join-Path $root ('server.' + [guid]::NewGuid() + '.tmp')
     try {
-        [ordered]@{ bind=$ip; port=$Port; origin=$origin; tls_cert=$cert; tls_key=$key; data_dir=$DataDir; session_hours=$hours } | ConvertTo-Json | Set-Content -LiteralPath $next -Encoding UTF8
+        [ordered]@{ bind=$ip; port=$Port; origin=$origin; internal_http=[bool]$InternalHttp; tls_cert=$cert; tls_key=$key; data_dir=$DataDir; session_hours=$hours } | ConvertTo-Json | Set-Content -LiteralPath $next -Encoding UTF8
         & $python -I -S -B $app --config $next check-config
-        if ($LASTEXITCODE -ne 0) { throw 'TLS configuration failed validation.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Hub configuration failed validation.' }
         Set-DataAccess $DataDir (!(Test-Path $DataDir))
         & $python -I -S -B $app --config $next initialize-accounts
         if ($LASTEXITCODE -ne 0) { throw 'Account initialization failed.' }
-        foreach ($file in @($cert,$key)) {
+        foreach ($file in $tlsFiles) {
             & icacls $file /grant '*S-1-5-19:R' | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Could not grant the service read access to its TLS files.' }
         }
@@ -154,12 +165,14 @@ switch ($Action) {
         if (Test-Path -LiteralPath $config) { [IO.File]::Replace($next,$config,[System.Management.Automation.Language.NullString]::Value) }
         else { [IO.File]::Move($next,$config) }
     } finally { if (Test-Path -LiteralPath $next) { Remove-Item -LiteralPath $next } }
-    if (!(Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue)) {
-        New-NetFirewallRule -Name $ruleName -DisplayName "NOC Hub HTTPS on TCP $Port" -Direction Inbound -Action Allow -LocalAddress $ip -LocalPort $port -Protocol TCP -Program $python -RemoteAddress $AgentNetworks -Profile Domain,Private | Out-Null
-    } else {
-        $ft = Get-NetFirewallRule -Name $ruleName
-        $ft | Get-NetFirewallApplicationFilter | ForEach-Object { if ($_.Program -ne $python) { throw 'Existing firewall rule belongs to another installation.' } }
-        Set-NetFirewallRule -Name $ruleName -LocalAddress $ip -LocalPort $port -Protocol TCP -RemoteAddress $AgentNetworks -Profile Domain,Private -Direction Inbound -Action Allow -Enabled True | Out-Null
+    if (!$InternalHttp) {
+        if (!(Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -Name $ruleName -DisplayName "NOC Hub HTTPS on TCP $Port" -Direction Inbound -Action Allow -LocalAddress $ip -LocalPort $port -Protocol TCP -Program $python -RemoteAddress $AgentNetworks -Profile Domain,Private | Out-Null
+        } else {
+            $ft = Get-NetFirewallRule -Name $ruleName
+            $ft | Get-NetFirewallApplicationFilter | ForEach-Object { if ($_.Program -ne $python) { throw 'Existing firewall rule belongs to another installation.' } }
+            Set-NetFirewallRule -Name $ruleName -LocalAddress $ip -LocalPort $port -Protocol TCP -RemoteAddress $AgentNetworks -Profile Domain,Private -Direction Inbound -Action Allow -Enabled True | Out-Null
+        }
     }
     if (!$currentTask) {
         $act = New-ScheduledTaskAction -Execute $python -WorkingDirectory $root -Argument $taskArgs

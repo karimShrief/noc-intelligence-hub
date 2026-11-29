@@ -17,7 +17,20 @@ from app import config
 
 
 class TeamDeployment(unittest.TestCase):
-    def test_deny_plaintext_lan(self):
+    def test_internal_http_requires_matching_private_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'server.json'
+            settings = dict(bind='192.168.1.10', port=8081, origin='http://192.168.1.10:8081',
+                            internal_http=True, data_dir='db', session_hours=8)
+            p.write_text(json.dumps(settings))
+            self.assertEqual(config(p)[0]['origin'], settings['origin'])
+            for changes in [dict(internal_http=False), dict(port=8082), dict(bind='192.168.1.20'),
+                            dict(bind='8.8.8.8', origin='http://8.8.8.8:8081')]:
+                p.write_text(json.dumps(settings | changes))
+                with self.assertRaises(ValueError):
+                    config(p)
+
+    def test_deny_unbound_or_mismatched_lan(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / 'server.json'
             for bind, origin in [('0.0.0.0', 'http://192.168.1.10:8081'),

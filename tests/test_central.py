@@ -97,8 +97,9 @@ class Running:
         self.cfg=tmp/'server.json';self.cfg.write_text(json.dumps({'bind':'127.0.0.1','port':self.port,'origin':self.origin,'data_dir':str(self.data),'session_hours':1}))
         self.start()
         self.admin=Client(self.port);self.agent=Client(self.port);self.admin.signin('test-admin',self.ap);self.agent.signin('test-agent',self.rp)
-    def start(self):
-        self.proc=subprocess.Popen([sys.executable,'-I','-S','-B',str(ROOT/'app.py'),'--config',str(self.cfg),'operator-console','--port',str(self.port)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    def start(self, *, team=False):
+        command = ['serve'] if team else ['operator-console', '--port', str(self.port)]
+        self.proc=subprocess.Popen([sys.executable,'-I','-S','-B',str(ROOT/'app.py'),'--config',str(self.cfg),*command],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         for _ in range(160):
             if self.proc.poll() is not None:raise RuntimeError('Failed to start: '+str((self.data/'server.log').read_text() if (self.data/'server.log').exists() else 'see configuration'))
             try:

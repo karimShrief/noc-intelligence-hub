@@ -1,5 +1,9 @@
 # Windows deployment
 
+## Existing internal HTTP endpoint
+
+For an already reachable private IP and port, use the `-InternalHttp` installation command in the README. This mode binds to the selected IPv4 address on the host and reuses the current network access. It leaves firewall rules untouched. From an agent PC, open `http://<IP>:8081/health` and then sign in at `http://<IP>:8081/` using the shared viewer credentials. Substitute your existing port if it differs. HTTP traffic, including the viewer login and records returned, is unencrypted. Keep the SQLite directory accessible only to host-side identities.
+
 ## Prepare HTTPS
 
 Use an assigned, stable IPv4 address on the Windows host. Obtain a PEM server certificate with this exact IP in the IP Address subject alternative name, its issuer chain and its matching unencrypted PEM private key. Store these in a restricted local directory outside the application checkout. The service reads both files at startup. The team never needs the private key. Install the issuer's public trust chain through your normal managed-device process if the host or workstations do not already trust it.

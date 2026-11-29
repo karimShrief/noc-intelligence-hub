@@ -28,7 +28,12 @@ def config(path):
     cert, key = c.get('tls_cert'), c.get('tls_key')
     if bool(cert) != bool(key):
         raise ValueError('Supply both tls_cert and tls_key.')
-    if cert:
+    if c.get('internal_http') is True:
+        private_ranges = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')
+        if (cert or not any(addr in ipaddress.ip_network(net) for net in private_ranges)
+                or url.scheme != 'http' or url.hostname != str(addr) or (url.port or 80) != int(c['port'])):
+            raise ValueError('Internal HTTP requires a matching private IPv4 address and port.')
+    elif cert:
         if url.scheme != 'https' or url.hostname != str(addr) or (url.port or 443) != int(c['port']):
             raise ValueError('The HTTPS origin must match the TLS listener IP and port.')
         for field in ('tls_cert', 'tls_key'):
@@ -39,7 +44,7 @@ def config(path):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(c['tls_cert'], c['tls_key'], password=lambda: '')
     elif not addr.is_loopback or (url.scheme != 'https' and not local_http):
-        raise ValueError('LAN access requires HTTPS. Run Network.ps1 Install with a certificate and key.')
+        raise ValueError('Select -InternalHttp for private LAN HTTP or supply an HTTPS certificate and key.')
     if not 1<=int(c['port'])<=65535 or not 0.1<=float(c['session_hours'])<=24:raise ValueError('Invalid port or session duration.')
     root=(path.parent/c['data_dir']).resolve()
     if root==ROOT/'web' or ROOT/'web' in root.parents:raise ValueError('Use a private data directory outside web.')

@@ -90,7 +90,7 @@ def run(port):
                 id=b.call('DOM.getDocument')['root']['nodeId']
                 n=b.call('DOM.querySelector',nodeId=id,selector=selector)['nodeId']
                 b.call('DOM.setFileInputFiles',nodeId=n,files=[str(path.resolve())])
-            def contains(s):until("document.querySelector('main').innerText.includes("+json.dumps(s)+")")
+            def contains(s):until("document.querySelector('main')?.innerText.includes("+json.dumps(s)+")")
             def choice(container,name):
                 sel=container+' input[type=search]';b.fill(sel,name)
                 until("document.querySelector("+json.dumps(container+' .choice')+")")
@@ -109,13 +109,23 @@ def run(port):
                 contains(path.name)
                 until("Array.from(document.querySelectorAll('.sourceform .sub')).some(s=>s.textContent==="+json.dumps(path.name)+")")
             print('Passed: browser admin login; three source forms; inspection, column mapping, preview and commit.',flush=True)
-            b.click('#logout');login('test-agent',server.rp)
+            b.click('#logout')
+            until("document.querySelector('.loginform')")
+            server.close()
+            server.start(team=True)
+            b.call('Page.navigate',url=server.origin)
+            login('test-agent',server.rp)
             assert 'Data management' not in b.js("document.querySelector('nav').innerText")
             action("location.hash='manage'");contains('Operational overview')
             nav('CI Explorer');b.fill('main input[type=search]','migration');contains('Pending migration <fixture>')
             assert b.js("getComputedStyle(document.querySelector('.comment')).fontWeight")=='700'
             assert b.js("document.querySelectorAll('fixture').length")==0
             b.button('test-api-01');contains('Monitoring exception · CPU');contains('Test contact')
+            action("document.querySelector('.comment').textContent='Temporary local edit'")
+            contains('Temporary local edit')
+            b.call('Page.reload',ignoreCache=True)
+            contains('Pending migration <fixture>')
+            assert not b.js("document.body.innerText.includes('Temporary local edit')")
             nav('CI Explorer');b.fill('main input[type=search]','test-app-02')
             until("document.querySelector('tbody .danger') && document.querySelector('tbody').innerText.includes('DECOMMISSIONED')")
             assert b.js("document.querySelector('tbody').innerText.includes('Lifecycle Conflict')")

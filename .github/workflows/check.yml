@@ -47,3 +47,8 @@ jobs:
           .\Network.ps1 Restart
           .\Network.ps1 Status
           .\Network.ps1 Stop
+          .\Network.ps1 Install -InternalHttp -ServerIP $address -Port 8081
+          if ((Invoke-RestMethod "http://${address}:8081/health").status -ne 'ok') { throw 'HTTP listener failed.' }
+          $filter = Get-NetFirewallRule -Name 'NOC-Hub-CMDB-8081' | Get-NetFirewallPortFilter
+          if ($filter.LocalPort -ne '8443') { throw 'HTTP installation changed the existing firewall rule.' }
+          .\Network.ps1 Stop
