@@ -1,6 +1,8 @@
 """Derive operational facts without altering workbook assertions."""
 import collections
 import json
+import re
+from functools import lru_cache
 from pathlib import Path
 from .model import exact_ip, usable
 from .reader import norm
@@ -96,9 +98,75 @@ def finish_lookup(db):
         db.executemany("UPDATE lookup SET body=body||char(10)||? WHERE id=?",((norm(v),ci) for ci,v in db.execute('SELECT DISTINCT * FROM ('+sql+')') if v))
     db.execute("UPDATE lookup SET body=body||char(10)||(SELECT lower(scope) FROM ci WHERE ci.id=lookup.id)")
 
+
+@lru_cache(maxsize=1)
+def routing_comments():
+    path = Path(__file__).resolve().parents[1] / 'private-data' / 'routing-comments.json'
+    return json.loads(path.read_text(encoding='utf-8-sig')) if path.is_file() else {}
+
+
+def digital_scope(fields):
+    values = [norm(fields.get(k)) for k in (
+        'Business Name', 'Service Name', 'Services', 'Application Name', 'Department',
+        'DEPT', 'Service Owner', 'Entity Name', 'Entity Abbreviation', 'Entity')]
+    return any(value in ('digital sharjah', 'sharjah digital') or
+               re.search(r'\bsdo\b', value) for value in values)
+
+
+def service_route(names, digital):
+    words = {word for name in names for word in re.findall(r'[a-z0-9]+', name)}
+    if 'esb' in words:
+        return 'esb'
+    if 'bridge' in words:
+        return 'sdo' if digital else 'esb'
+    if 'flow' in names or 'zajel' in words:
+        return 'zajel'
+    if 'iaas' in words:
+        return 'iaas'
+    if digital:
+        return 'sdo'
+
+
+def owner_route(owner):
+    words = set(re.findall(r'[a-z0-9]+', norm(owner)))
+    if 'iasc' in words or norm(owner) == 'information security':
+        return 'security'
+    if ('access' in words and ('control' in words or 'controls' in words)) or words & {'camera', 'cameras'}:
+        return 'cameras'
+    if 'scsc' in words:
+        return 'scsc'
+
+
+def add_routing_comments(db, ci):
+    messages = routing_comments()
+    if not messages or ci['kind'] in ('vCenter', 'Virtualization cluster'):
+        return
+    sql = ('SELECT DISTINCT r.fields,' + queries.SOURCE + ' FROM origin o ' +
+           queries.JOIN.format(record='o.record') + " WHERE o.ci=? AND s.role='Inventory' ORDER BY r.id")
+    seen = set()
+    for row in queries.rows(db, sql, (ci['id'],)):
+        fields = json.loads(row.pop('fields'))
+        names = {norm(fields.get(k)) for k in ('Service Name', 'Services', 'Business Name', 'Application Name')}
+        if ci['kind'] == 'Business service':
+            names = {norm(ci['name'])}
+        digital = digital_scope(fields)
+        if ci['kind'] in ('Website', 'Published endpoint'):
+            host = norm(ci['name']).split('.')[0]
+            names.add(host)
+            if 'bridge' in re.findall(r'[a-z0-9]+', host) and not digital:
+                backends = db.execute("""SELECT r.fields FROM edge e JOIN origin o ON o.ci=e.b
+                    JOIN record r ON r.id=o.record WHERE e.a=? AND e.kind='Website backend'""", (ci['id'],))
+                digital = any(digital_scope(json.loads(raw)) for raw, in backends)
+        for route in (service_route(names, digital), owner_route(fields.get('Service Owner'))):
+            if route in messages and route not in seen:
+                ci['comments'].append(dict(row, body='Routing · ' + messages[route]))
+                seen.add(route)
+
+
 def attach(db,c):
     ident=c['id']
     c['comments']=queries.rows(db,'SELECT body,'+queries.SOURCE+' FROM operational_comment k '+queries.JOIN.format(record='k.record')+' WHERE k.ci=?',(ident,))
+    add_routing_comments(db, c)
     c['ownership']=queries.rows(db,'SELECT category,value,field,'+queries.SOURCE+' FROM responsibility k '+queries.JOIN.format(record='k.record')+' WHERE k.ci=? ORDER BY category,k.record',(ident,))
     c['backendOwners']=queries.rows(db,"SELECT DISTINCT n.name,n.id,r.category,r.value FROM edge e JOIN ci n ON n.id=e.b JOIN responsibility r ON r.ci=n.id WHERE e.a=? AND e.kind='Website backend' AND r.category IN ('Service owner','Technical team','Responsible member','SPOC')",(ident,))
     c['hardwareOwners']=queries.rows(db,"""SELECT DISTINCT n.name,n.id,r.category,r.value FROM edge e JOIN ci n ON n.id=e.b JOIN responsibility r ON r.ci=n.id
