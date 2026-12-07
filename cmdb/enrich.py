@@ -159,7 +159,7 @@ def add_routing_comments(db, ci):
                 digital = any(digital_scope(json.loads(raw)) for raw, in backends)
         for route in (service_route(names, digital), owner_route(fields.get('Service Owner'))):
             if route in messages and route not in seen:
-                ci['comments'].append(dict(row, body='Routing · ' + messages[route]))
+                ci['comments'].append(dict(row, body='Routing · ' + messages[route], routing=messages[route]))
                 seen.add(route)
 
 

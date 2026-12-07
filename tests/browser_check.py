@@ -36,32 +36,89 @@ def main():
             form=page.locator('.sourceform').filter(has=page.get_by_role('heading',name='Monitoring Ignore List'))
             form.locator('select').first.select_option('2')
             from test_central import MAPPING
-            for dest,field in MAPPING[0]['fields'].items():form.get_by_label(dest,exact=True).select_option(field)
+            for dest,field in MAPPING[0]['fields'].items():form.locator(".mapgrid label").filter(has=page.get_by_text(dest,exact=True)).locator("select").select_option(field)
             page.get_by_role('button',name='Preview Monitoring Ignore List').click()
             page.get_by_role('button',name='Confirm import').click()
             expect(page.locator('.sourceform').filter(has_text='Monitoring Ignore List').get_by_text('Monitoring.xlsx',exact=True)).to_be_visible()
             print('PASS administrator browser uploads and confirms all three sources')
-            page.locator('#logout').click();login('test-agent',server.rp)
+            page.locator('#logout').click();expect(page.locator('.loginform')).to_be_visible()
+            server.close();server.start(team=True);login('test-agent',server.rp)
             expect(page.get_by_role('navigation').get_by_text('Data management')).to_have_count(0)
             page.goto(server.origin+'/#manage');expect(page.get_by_role('heading',name='Operational overview')).to_be_visible()
+            search = page.get_by_role('combobox',name='Search all configuration items…')
+            search.fill('iaas-demo')
+            suggestion = page.get_by_role('option').filter(has_text='iaas-demo')
+            expect(suggestion).to_contain_text('External Entity — QA Agency')
+            search.press('ArrowDown');search.press('Enter')
+            expect(page.get_by_role('heading',name='iaas-demo',exact=True)).to_be_visible()
+            back = page.get_by_role('button',name='← Back',exact=True)
+            back.click();expect(search).to_have_value('iaas-demo');expect(suggestion).to_be_visible()
+            search.press('Escape');expect(suggestion).to_have_count(0)
+            search.fill('absent-fixture');expect(page.get_by_text('No matching configuration items.')).to_be_visible()
+            # Deliver the older real response after the newer one, even after abort.
+            page.evaluate('''() => {
+              const original=window.fetch;
+              window.olderReady=new Promise(done=>window.markOlderReady=done);
+              window.fetch=async (url,options)=>{
+                const query=new URL(url,location.href).searchParams;
+                if(query.get('suggest') && query.get('q')==='test-api'){
+                  const response=await original(url,{...options,signal:undefined});
+                  await new Promise(done=>{window.releaseOlder=done;window.markOlderReady()});
+                  window.fetch=original;
+                  return response;
+                }
+                return original(url,options);
+              };
+            }''')
+            search.fill('test-api');page.evaluate('window.olderReady')
+            search.fill('test-0.example')
+            expect(page.get_by_role('option').first).to_contain_text('test-0.example')
+            page.evaluate('''async () => {releaseOlder();await new Promise(requestAnimationFrame)}''')
+            expect(page.get_by_role('option').first).to_contain_text('test-0.example')
+            if os.environ.get('NOC_PREVIEW_DIR'):
+                page.screenshot(path=str(Path(os.environ['NOC_PREVIEW_DIR'])/'live-search.png'))
+            page.get_by_role('option').first.click()
+            expect(page.get_by_role('heading',name='Backend nodes and ownership')).to_be_visible()
+            page.locator('table').first.get_by_role('button',name='test-api-01',exact=True).click()
+            expect(page.get_by_role('heading',name='test-api-01',exact=True)).to_be_visible()
+            if os.environ.get('NOC_PREVIEW_DIR'):
+                page.locator('#theme').click()
+                page.screenshot(path=str(Path(os.environ['NOC_PREVIEW_DIR'])/'ci-detail-light.png'))
+                page.locator('#theme').click()
+            page.go_back();expect(page.get_by_role('heading',name='Backend nodes and ownership')).to_be_visible()
+            page.go_forward();expect(page.get_by_role('heading',name='test-api-01',exact=True)).to_be_visible()
+            back.click();back.click();expect(search).to_have_value('test-0.example')
+            assert page.evaluate('''() => {
+              const route={body:'Routing · Training desk',routing:'Training desk'};
+              const empty=['',null,' N/A ',' NO  Comments. ','Not Applicable','—'];
+              return empty.every(body=>warnings({comments:[{body}]})===null) &&
+                warnings({comments:[{body:'No Comment'},route]}).childElementCount===1 &&
+                commentBlock(route,false).classList.contains('routing') &&
+                classification({scope:'Internal / shared',entity:'Private'})==='Internal / shared';
+            }''')
             nav('CI Explorer')
             f=page.get_by_placeholder('Search hostname, IP, VM, interface, entity, serial or service…')
+            page.get_by_label('Filter CI type').select_option('VM')
             f.fill('migration');expect(page.get_by_role('button',name='test-api-01',exact=True)).to_be_visible()
-            comment=page.locator('.comment').first
+            f.press('Escape')
+            comment=page.locator('.comment').filter(has_text='Pending migration').first
             expect(comment).to_contain_text('Pending migration <fixture>')
-            assert comment.evaluate('e=>getComputedStyle(e).fontWeight')=='700'
+            assert comment.evaluate('e=>getComputedStyle(e).fontWeight')=='400'
             assert comment.locator('fixture').count()==0
             page.get_by_role('button',name='test-api-01',exact=True).click()
             expect(page.get_by_text('Monitoring exception · CPU',exact=True).first).to_be_visible()
+            back.click();expect(f).to_have_value('migration')
+            expect(page.get_by_label('Filter CI type')).to_have_value('VM')
             nav('Service dependencies')
             page.get_by_placeholder('Search websites, services or storage…').fill('test-0.example')
+            page.get_by_placeholder('Search websites, services or storage…').press('Escape')
             page.get_by_role('button',name='test-0.example',exact=True).click()
             expect(page.get_by_role('heading',name='Backend nodes and ownership')).to_be_visible()
             expect(page.get_by_text('Test operations',exact=True).first).to_be_visible()
             print('PASS agent navigation, comment rendering, exception visibility and backend ownership')
             nav('Physical Connectivity')
             page.get_by_placeholder('Search device, rack, port, cable label or remarks…').fill('designated-id')
-            expect(page.get_by_text('MISSING LABEL',exact=True)).to_be_visible()
+            expect(page.get_by_role('table').get_by_text('MISSING LABEL',exact=True)).to_be_visible()
             page.get_by_role('button',name='Row 2',exact=True).click();expect(page.locator('dialog')).to_be_visible();page.locator('#close').click()
             nav('Monitoring Exceptions')
             page.get_by_placeholder('Search hostname, address, component, reason or tool…').fill('Memory note')

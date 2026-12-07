@@ -113,6 +113,92 @@ function box(label, value = '', key = false) {
   clear.setAttribute('aria-label','Clear '+label);
   return [el('div', 'inputwrap', ico('search'), input,clear, key ? el('span', 'key', '/') : null), input];
 }
+let searchNumber = 0;
+function liveSearch(wrap, input, criteria, fullResults) {
+  wrap.classList.add('live-search');
+  wrap.closest('.tool')?.classList.add('search-tool');
+  const list = el('div','suggestions');
+  list.id = 'matches-' + ++searchNumber;
+  list.hidden = true;
+  list.setAttribute('role','listbox');
+  wrap.append(list);
+  input.setAttribute('role','combobox');
+  input.setAttribute('aria-controls',list.id);
+  input.setAttribute('aria-expanded','false');
+  input.setAttribute('aria-autocomplete','list');
+  let timer, revision = 0, active = -1, controller;
+  function close() {
+    ++revision;
+    clearTimeout(timer);
+    controller?.abort();
+    list.hidden = true;
+    list.replaceChildren();
+    active = -1;
+    input.removeAttribute('aria-activedescendant');
+    input.setAttribute('aria-expanded','false');
+    if (closeSuggestions === close) closeSuggestions = null;
+  }
+  function search() {
+    closeSuggestions?.();
+    close();
+    const term = input.value.trim();
+    if (term.replace(/\s/g,'').length < 2) return;
+    closeSuggestions = close;
+    const version = revision;
+    list.hidden = false;
+    list.replaceChildren(small('Searching…'));
+    input.setAttribute('aria-expanded','true');
+    timer = setTimeout(async () => {
+      controller = new AbortController();
+      try {
+        const data = await api('search',{...criteria(),q:term,suggest:1,limit:8},{signal:controller.signal});
+        if (version !== revision || !input.isConnected) return;
+        list.replaceChildren();
+        function option(label, action) {
+          const item = btn(label,()=>{close();action()},'suggestion');
+          item.id = list.id+'-'+list.children.length;
+          item.setAttribute('role','option');
+          item.tabIndex = -1;
+          list.append(item);
+        }
+        for (const ci of data.items) {
+          const icon = /Website|Application|service/i.test(ci.kind) ? 'services' :
+            /port|interface/i.test(ci.kind) ? 'cables' : 'explore';
+          option([ico(icon),el('span','',el('strong','',ci.name),
+            small([ci.kind,ci.address,classification(ci)].filter(Boolean).join(' · ')))],
+            ()=>{input.dataset.restoreMatches='1';go('detail',{id:ci.id})});
+        }
+        if (!data.total) list.append(small('No matching configuration items.'));
+        if (data.total > data.items.length) option('View all '+num(data.total)+' results',fullResults);
+      } catch (error) {
+        if (version===revision && error.name!=='AbortError') list.replaceChildren(small(error.message));
+      }
+    },250);
+  }
+  input.addEventListener('input',search);
+  input.addEventListener('focus',search);
+  input.addEventListener('keydown',e=>{
+    const choices = Array.from(list.querySelectorAll('[role=option]'));
+    if (e.key==='Escape') {e.preventDefault();close();return}
+    if (e.key==='Enter') {
+      e.preventDefault();
+      if (choices[active]) choices[active].click();
+      else {close();fullResults()}
+    }
+    if (choices.length && ['ArrowDown','ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      active = (active + (e.key==='ArrowDown'?1:active<0?0:-1) + choices.length) % choices.length;
+      choices.forEach((x,i)=>x.setAttribute('aria-selected',String(i===active)));
+      input.setAttribute('aria-activedescendant',choices[active].id);
+      choices[active].scrollIntoView({block:'nearest'});
+    }
+  });
+  wrap.addEventListener('focusout',e=>{if(!wrap.contains(e.relatedTarget))close()});
+}
+document.addEventListener('pointerdown',e=>{
+  if (!e.target.closest('.inputwrap')?.querySelector('.suggestions')) closeSuggestions?.();
+});
+
 function heading(title, sub, eyebrow) {
   return el('div', 'pagehead', eyebrow ? el('div', 'eyebrow', eyebrow) : null, el('h1', '', title), el('p', 'subtitle', sub));
 }
@@ -123,16 +209,28 @@ function table(head, body) {
   const t = el('table', '', el('thead', '', el('tr', '', head.map(h => el('th', '', h)))), el('tbody', '', body.map(r => el('tr', '', r.map(c => el('td', '', c))))));
   return el('div', 'scroll', t);
 }
-function kv(obj) {
-  return el('dl', 'kv', Object.entries(obj).map(([k, v]) => [el('dt', '', k), el('dd', '', String(v ?? '—'))]));
+function kv(obj, raw=false) {
+  return el('dl', 'kv', Object.entries(obj).filter(([k,v])=>raw || !/^comments?$/i.test(k) || meaningful(v)).map(([k, v]) => [el('dt', '', k), el('dd', '', String(v ?? '—'))]));
 }
 function empty(t) {
   return el('div', 'empty', t);
 }
+// Hold recent investigation views in this tab so pagination, filters and expanded rows survive traversal.
+const views = new Map();
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+let currentEntry = null;
+let viewReady = false;
+let entryNumber = 0;
+let closeSuggestions = null;
+function newEntry(previous = false) {
+  return {hubEntry: ++entryNumber, previous};
+}
 function go(route, q = {}) {
   const suffix = new URLSearchParams(q).toString();
   const h = '#' + route + (suffix ? '?' + suffix : '');
-  if (location.hash === h) render();else location.hash = h;
+  if (location.hash === h) return;
+  history.pushState(newEntry(true), '', h);
+  render();
 }
 function readRoute() {
   const [v, params] = location.hash.slice(1).split('?');
@@ -161,16 +259,24 @@ function ciButton(c) {
 function sourceLink(r, label) {
   return btn(label || r.sheet + ' · row ' + r.excel_row, () => showRecord(r.record), 'link');
 }
+const drawerHistory = [];
+dialog.addEventListener('close',()=>{drawerHistory.length=0});
 function showDialog(...kids) {
   if (state.signedOut) return;
-  $('#dialogbody').replaceChildren(...kids);
+  const body = $('#dialogbody');
+  if (dialog.open) drawerHistory.push(Array.from(body.childNodes));
+  const back = btn('← Back', () => {
+    if (drawerHistory.length) body.replaceChildren(...drawerHistory.pop());
+    else dialog.close();
+  }, 'back');
+  body.replaceChildren(back,...kids);
   if (!dialog.open) dialog.showModal();
 }
 async function showRecord(id) {
   const r = await api('record', {
     id
   });
-  showDialog(el('div', 'eyebrow', r.role), el('h2', '', r.sheet + ' · row ' + r.excel_row), el('p', 'sourcekey spaced', r.filename), kv(r.fields), r.issues.length ? card('Review notes', el('div', 'pad', r.issues.map(i => el('p', 'spaced', badge(i.kind, 'warn'), ' ', i.detail)))) : el('span'), el('details', '', el('summary', '', 'Original cells, formula text and merge anchors'), el('pre', '', JSON.stringify(r.raw, null, 2))), Object.keys(r.formatting).length ? el('details', '', el('summary', '', 'Original fill signatures'), el('pre', '', JSON.stringify(r.formatting, null, 2))) : el('span'));
+  showDialog(el('div', 'eyebrow', r.role), el('h2', '', r.sheet + ' · row ' + r.excel_row), el('p', 'sourcekey spaced', r.filename), kv(r.fields,true), r.issues.length ? card('Review notes', el('div', 'pad', r.issues.map(i => el('p', 'spaced', badge(i.kind, 'warn'), ' ', i.detail)))) : el('span'), el('details', '', el('summary', '', 'Original cells, formula text and merge anchors'), el('pre', '', JSON.stringify(r.raw, null, 2))), Object.keys(r.formatting).length ? el('details', '', el('summary', '', 'Original fill signatures'), el('pre', '', JSON.stringify(r.formatting, null, 2))) : el('span'));
 }
 function pager(data, change) {
   const prev = btn('Previous', () => change(Math.max(0, data.offset - data.limit)), 'mini'),
@@ -185,7 +291,7 @@ function listing(target, fetchPage, head, row, none = 'No matching records.') {
     const n = ++run;
     try {
       const d = await fetchPage(offset);
-      if (n !== run || !target.isConnected) return;
+      if (n !== run) return;
       target.replaceChildren(d.items.length ? table(head, d.items.map(row)) : empty(none), pager(d, load));
     } catch (e) {
       if (n === run) target.replaceChildren(empty(e.message));
@@ -236,7 +342,10 @@ function searchView(service, q) {
     group: service ? 'Service' : '',
     ...Object.fromEntries(Object.entries({...flags,...people}).map(([k,v])=>[k,v.value])),
     offset: o
-  }), ['Configuration item', 'Type', 'Owner / entity', 'Classification'], r => [el('div', '', ciButton(r), small(truncated(r.match || [r.address, r.caption].filter(Boolean).join(' · '))), r.match && r.caption && ['Website', 'Published endpoint'].includes(r.kind) ? small('Virtual server · ' + r.caption) : null), [badge(r.kind),small(r.reference)], owners(r), r.scope]);
+  }), ['Configuration item', 'Type', 'Owner / entity', 'Classification'], r => [el('div', '', ciButton(r), small(truncated(r.match || [r.address, r.caption].filter(Boolean).join(' · '))), r.match && r.caption && ['Website', 'Published endpoint'].includes(r.kind) ? small('Virtual server · ' + r.caption) : null), [badge(r.kind),small(r.reference)], owners(r), classification(r)]);
+  const criteria = () => ({kind:sel.value,group:service?'Service':'',
+    ...Object.fromEntries(Object.entries({...flags,...people}).map(([k,v])=>[k,v.value]))});
+  liveSearch(wrap,input,criteria,()=>{load();host.scrollIntoView({block:'start'})});
   input.oninput = debounce(() => load());
   for(const f of Object.values(flags)) f.onchange=()=>load();
   for(const f of Object.values(people)) f.oninput=debounce(()=>load());
@@ -279,7 +388,7 @@ function ownership(ci, fields) {
     'Service owner': ci.owner || 'Not Documented',
     'Responsible members / SPOC': contact || 'Not Documented',
     'Associated entity': ci.entity || 'Not Documented',
-    'Classification': ci.scope
+    'Classification': classification(ci)
   };
 }
 function backendPanel(backends) {
@@ -312,7 +421,7 @@ async function detail(q, epoch) {
   });
   if (epoch !== state.epoch) return;
   const c = d.ci;
-  add(main, heading(c.name, c.caption || c.first?.sheet, c.kind), el('div', 'actions', badge(c.scope), btn('View topology', () => go('topology', {
+  add(main, heading(c.name, c.caption || c.first?.sheet, c.kind), el('div', 'actions', badge(classification(c)), btn('View topology', () => go('topology', {
     id: c.id
   })), btn('Check relationship', () => {
     state.selectA = c;
@@ -594,7 +703,7 @@ async function topology(q, epoch) {
       }
     }, 'primary');
     more.disabled = count >= rels.total;
-    inspector.replaceChildren(el('h2', '', n.name),owners(n),warnings(n,true), small(n.kind + ' · ' + rels.total + ' adjacent relationships'), el('div', 'toolbar', more,count?btn('Collapse this branch',()=>collapseBranch(id)):null, btn('Open CI details', () => go('detail', {
+    inspector.replaceChildren(el('h2', '', n.name),owners(n),warnings(n,true) || document.createDocumentFragment(), small(n.kind + ' · ' + rels.total + ' adjacent relationships'), el('div', 'toolbar', more,count?btn('Collapse this branch',()=>collapseBranch(id)):null, btn('Open CI details', () => go('detail', {
       id
     })), btn('Set as root', () => go('topology', {
       id
@@ -642,6 +751,17 @@ document.addEventListener('keydown', e => {
 });
 async function render() {
   if (state.signedOut) return;
+  closeSuggestions?.();
+  if (!history.state?.hubEntry) history.replaceState(newEntry(), '');
+  const nextEntry = history.state.hubEntry;
+  entryNumber = Math.max(entryNumber, nextEntry);
+  if (currentEntry !== nextEntry && currentEntry && viewReady && state.route !== 'manage') {
+    views.set(currentEntry, {nodes: Array.from(main.childNodes), y: window.scrollY,
+      a: state.selectA, b: state.selectB});
+    if (views.size > 20) views.delete(views.keys().next().value);
+  }
+  currentEntry = nextEntry;
+  viewReady = false;
   const epoch = ++state.epoch;
   const [requested, q] = readRoute();
   const route = state.stats.readOnly && requested === 'manage' ? 'overview' : requested;
@@ -650,13 +770,35 @@ async function render() {
   document.body.classList.remove('menu');
   $('#crumb').textContent = titles[route];
   nav();
-  main.replaceChildren();
+  const cached = views.get(nextEntry);
+  if (cached) {
+    views.delete(nextEntry);
+    main.replaceChildren(...cached.nodes);
+    state.selectA = cached.a;
+    state.selectB = cached.b;
+    const search = main.querySelector('input[data-restore-matches]');
+    if (search) {delete search.dataset.restoreMatches;search.focus({preventScroll:true})}
+    window.scrollTo(0, cached.y);
+    viewReady = true;
+    return;
+  }
+  const back = btn('← Back', () => {
+    if (history.state?.previous) history.back();
+    else if (route !== 'overview') {
+      history.replaceState(newEntry(), '', '#overview');
+      render();
+    }
+  }, 'back');
+  back.disabled = !history.state?.previous && route === 'overview';
+  main.replaceChildren(back);
   window.scrollTo(0, 0);
   try {
     if (!state.stats.ready && route!=='manage') {add(main,heading('No inventory published','The operator can publish the first workbook from the Hub host.'));return;}
     if(route==='overview') overview();else if(route==='exceptions') exceptionsView(q);else if (route === 'explore' || route === 'services') searchView(route === 'services', q);else if (route === 'detail') await detail(q, epoch);else if (route === 'cables') cablesView(q);else if (route === 'check') checker();else if (route === 'topology') await topology(q, epoch);else if (route === 'quality') qualityView(q);else if(route==='manage' && !state.stats.readOnly) await manage();else go('overview');
   } catch (e) {
     if (epoch === state.epoch) add(main, empty(e.message));
+  } finally {
+    if (epoch === state.epoch) viewReady = true;
   }
 }
 function entry(label,value='',type='text') {
@@ -685,15 +827,34 @@ function owners(c,full=false,compact=false) {
   if(full && c.ownership?.length)add(result,el('details','spaced',el('summary','','Ownership evidence'),c.ownership.map(r=>el('p','spaced',r.field+' · '+r.value+' · ',sourceLink(r)))));
   return result;
 }
+function classification(c) {
+  if ((c.scope || '').toLowerCase() !== 'external entity') return c.scope || '';
+  return ['External Entity', c.entity].filter(Boolean).join(' — ');
+}
+function meaningful(text) {
+  const normalized = String(text ?? '').trim().toLowerCase().replace(/\s+/g,' ').replace(/\.+$/, '').trim();
+  return !['','-','--','—','none','nil','null','na','n/a','not applicable','no comment','no comments','no remarks'].includes(normalized);
+}
+function commentBlock(item,evidence) {
+  const text = item.routing || item.body;
+  if (!meaningful(text)) return null;
+  const tone = item.routing ? 'routing' : /^warning\s*[:—-]/i.test(text.trim()) ? 'warning' :
+    /^critical\s*[:—-]/i.test(text.trim()) ? 'critical' : 'ordinary';
+  return el('div','comment '+tone,el('strong','',item.routing?'Escalation Routing':'Operational comment'),
+    el('span','',text.trim()),evidence && item.record ? sourceLink(item) : null);
+}
 function warnings(c,evidence=false) {
   const area=el('div','signalset');
   if(c.lifecycle==='Decommissioned')add(area,badge('DECOMMISSIONED','danger'));
   if(c.conflict)add(area,badge('Lifecycle Conflict — Validation Required','danger'));
-  for(const item of c.comments||[])add(area,el('div','comment','Operational comment · '+item.body,evidence?[' ',sourceLink(item)]:null));
+  for(const item of c.comments||[])add(area,commentBlock(item,evidence));
   if(evidence)for(const r of c.labelWarnings||[])add(area,el('div','',labelBadge(r.status),' ',sourceLink(r)));
   for(const e of c.exceptions||[])add(area,el('div','excflag',el('b','','Monitoring exception · '+(e.category||'Type undocumented')),small([e.classification,e.interface,e.component,e.scope||'Scope requires validation',e.reason||'Reason undocumented'].filter(Boolean).join(' · ')),small([e.tool,e.timing,e.expires,e.approval].filter(Boolean).join(' · '))));
-  for(const n of c.backendSignals||[])add(area,el('details','',el('summary','','Backend warnings · '+n.name),warnings(n)));
-  return area;
+  for(const n of c.backendSignals||[]){
+    const signals=warnings(n);
+    if(signals)add(area,el('details','',el('summary','','Backend notes · '+n.name),signals));
+  }
+  return area.childElementCount ? area : null;
 }
 function labelBadge(v){return badge(v,v==='MISSING LABEL'?'danger':v==='Label Present'?'ok':v==='Not Applicable'?'':'warn')}
 function post(name,obj){return api(name,{}, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)})}
@@ -706,8 +867,8 @@ function overview(){
   const s=state.stats;
   add(main,heading('Operational overview','Explore the published inventory or start an investigation.','NOC Intelligence Hub'));
   const [wrap,input]=box('Search all configuration items…','',true), search=()=>go('explore',{q:input.value});
-  input.onkeydown=e=>{if(e.key==='Enter')search()};
-  add(main,el('div','tool',el('h2','','Universal search'),el('div','controls',wrap,btn('Search',search,'primary'))),statStrip());
+  liveSearch(wrap,input,()=>({}),search);
+  add(main,el('div','tool search-tool',el('h2','','Universal search'),el('div','controls',wrap,btn('Search',search,'primary'))),statStrip());
   const routes={'Active inventory records':['explore',{lifecycle:'Active inventory'}],'Decommissioned records':['explore',{lifecycle:'Decommissioned'}],'Internal / shared':['explore',{scope:'Internal / shared'}],'External entity':['explore',{scope:'External entity'}],'CIs with comments':['explore',{comments:'1'}],'Websites':['services',{kind:'Website'}],'Missing physical labels':['cables',{label:'MISSING LABEL'}],'Lifecycle conflict pairs':['explore',{lifecycle:'Conflict'}],'Withheld cable observations':['cables',{q:'withheld'}],'CIs with exceptions':['explore',{exceptions:'1'}]};
   add(main,card('Inventory and verification',el('div','metricgrid',Object.entries(s.metrics).map(([k,v])=>btn([el('b','',num(v)),small(k)],()=>go(...routes[k]),'metric')))),card('Published sources',sourceTable(s.books)),small('CI totals include interfaces, service references, historical records and physical assets. Active inventory counts source-backed CI records.'));
 }
@@ -741,14 +902,14 @@ function investigation(host,d){
   const update=()=>{
     const p=[d,...d.alternatives][Number(selector.value)], nodes=p.nodes;
     const info=el('div','pathinfo'),canvas=el('div','pathdiagram');
-    const inspect=c=>info.replaceChildren(el('h3','',c.name),small(c.kind+' · '+(c.lifecycle||c.scope)),owners(c,true),warnings(c,true),btn('Open CI details',()=>go('detail',{id:c.id}),'link'));
+    const inspect=c=>info.replaceChildren(el('h3','',c.name),small(c.kind+' · '+[c.lifecycle,classification(c)].filter(Boolean).join(' · ')),owners(c,true),warnings(c,true) || document.createDocumentFragment(),btn('Open CI details',()=>go('detail',{id:c.id}),'link'));
     nodes.forEach((c,i)=>{
       if(i)add(canvas,el('span','patharrow',p.steps[i-1]?(p.steps[i-1].kind==='Cabled to'?'↔':p.steps[i-1].forward?'→':'←'):'⋯'));
       add(canvas,btn([el('b','',c.name),small(c.kind)],()=>inspect(c),'pathnode'));
     });
     inspect(nodes[0]);
     const steps=p.steps.map(e=>el('details','backend-record',el('summary','',e.source+(e.kind==='Cabled to'?' ↔ ':' → ')+e.target+' · '+e.kind),el('div','pad',e.evidence.items.map(r=>el('p','evidence',sourceLink(r),' · '+r.detail)),btn('All source evidence',()=>showEvidence(e.id),'link'),e.cables.map(c=>el('div','notice',labelBadge(c.label),kv(c.fields),small(c.decision))))));
-    const text=[p.state,...nodes.map(c=>[c.name,c.kind,c.lifecycle,c.conflict?'Lifecycle conflict':'',Object.entries(groups(c)).map(([k,v])=>k+' · '+v.join(' / ')).join('; ') || 'Owner and technical team not documented',...(c.backendOwners||[]).map(n=>n.name+' · '+n.category+' · '+n.value),...(c.comments||[]).map(x=>'Comment: '+x.body),...(c.exceptions||[]).map(x=>'Exception: '+[x.category,x.scope,x.reason,x.timing].join(' · '))].filter(Boolean).join(' | ')),
+    const text=[p.state,...nodes.map(c=>[c.name,c.kind,c.lifecycle,c.conflict?'Lifecycle conflict':'',Object.entries(groups(c)).map(([k,v])=>k+' · '+v.join(' / ')).join('; ') || 'Owner and technical team not documented',...(c.backendOwners||[]).map(n=>n.name+' · '+n.category+' · '+n.value),...(c.comments||[]).filter(x=>meaningful(x.body)).map(x=>x.routing?'Escalation Routing · '+x.routing:'Comment · '+x.body),...(c.exceptions||[]).map(x=>'Exception: '+[x.category,x.scope,x.reason,x.timing].join(' · '))].filter(Boolean).join(' | ')),
       ...p.steps.flatMap(e=>[e.source+' — '+e.kind+' → '+e.target,...e.cables.map(c=>[c.fields['Source Port'],c.fields['Destination Port'],c.fields['Label ID'],c.label,c.decision].join(' · ')),...e.evidence.items.map(r=>[r.filename,r.sheet,'row '+r.excel_row,r.detail].join(' · '))]),
       ...d.withheld.map(r=>r.filename+' · '+r.sheet+' row '+r.excel_row+' · '+r.decision),p.guidance,d.caution].join('\n');
     const copy=btn('Copy investigation summary',async()=>{try{await navigator.clipboard.writeText(text);toast('Investigation summary copied.')}catch{const t=el('textarea','summarytext');t.value=text;showDialog(el('h2','','Investigation summary'),small('Press Ctrl+C to copy the selected text.'),t);t.focus();t.select();if(document.execCommand('copy')){dialog.close();toast('Investigation summary copied.');}}},'primary');
@@ -765,6 +926,7 @@ async function reviewIssue(r){
   },'primary'));
 }
 function signIn(){
+  closeSuggestions?.(); views.clear(); currentEntry=null; viewReady=false; history.replaceState(newEntry(), '');
   state.signedOut=true;state.stats=null;state.selectA=state.selectB=null;state.epoch++;
   clearTimeout(state.expiresTimer);
   if(dialog.open)dialog.close();$('#dialogbody').replaceChildren();$('#nav').replaceChildren();$('#identity').textContent='';$('#logout').hidden=true;
@@ -780,6 +942,7 @@ function signIn(){
 async function boot(){
   theme();
   try{
+    views.clear(); currentEntry=null; viewReady=false;
     state.stats=await api('status');state.signedOut=false;document.body.classList.remove('loginmode');
     $('#identity').textContent=state.stats.user+' · '+(state.stats.readOnly?'Read-only':'NOC Administrator');$('#logout').hidden=false;
     clearTimeout(state.expiresTimer);state.expiresTimer=setTimeout(signIn,Math.max(0,state.stats.expires*1000-Date.now()));
@@ -847,6 +1010,7 @@ async function manage(){
   }
   if(s.ready)add(main,card('Active sources',sourceTable(sources)),card('Worksheet coverage',table(['Worksheet','Source','Layout','Populated rows'],s.sheets.map(w=>[btn(w.title,()=>sourcesDialog(w),'link'),w.role,w.layout,num(JSON.parse(w.stats).populated_rows)]))),card('Connectivity colour key',table(['Colour','Meaning','Rule'],s.legend.map(l=>[sourceLink({record:l.record},l.name),l.meaning,l.rule]))));
   const history=await api('admin/history');
+  if (!forms.isConnected || state.signedOut) return;
   if(state.route!=='manage'||state.signedOut)return;
   const restore=id=>showDialog(el('h2','','Recover this database backup?'),el('p','notice','This publishes the selected snapshot for all agents and retains the current snapshot as a rollback point.'),btn('Confirm recovery',async()=>{await post('admin/restore',{id});dialog.close();await boot();toast('Backup restored.')},'primary'));
   add(main,card('Imports and recovery',s.ready?el('div','pad',btn('Back up current database',async()=>{await post('admin/backup',{});await boot();toast('Current database backed up.')})):null,table(['Created (UAE)','Source','Status','Revision','Action'],history.imports.map(i=>[clock(i.created),i.source,i.status,i.id.slice(0,12),i.status==='backup'?btn('Recover',()=>restore(i.id)):null]))));

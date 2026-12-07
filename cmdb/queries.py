@@ -29,10 +29,17 @@ def stats(db):
             'sheets':rows(db,'SELECT id,title,role,header,layout,stats FROM sheet ORDER BY id'),
             'legend':rows(db,'SELECT * FROM legend ORDER BY record')}
 
+def register_comment_filter(db):
+    placeholders = {'', '-', '--', '—', 'none', 'nil', 'null', 'na', 'n/a', 'not applicable',
+                    'no comment', 'no comments', 'no remarks'}
+    db.create_function('meaningful_comment', 1, lambda value: norm(value).rstrip('.').strip() not in placeholders)
+
 def search(db,q):
     s=norm(q.get('q',''))
     terms=s.split()
-    sql='SELECT c.* FROM ci c JOIN lookup l ON l.id=c.id WHERE 1'
+    suggest = q.get('suggest') == '1'
+    columns = 'c.id,c.name,c.kind,c.scope,c.entity' if suggest else 'c.*'
+    sql='SELECT '+columns+' FROM ci c JOIN lookup l ON l.id=c.id WHERE 1'
     args=[]
     for t in terms:
         sql+=' AND instr(l.body,?)>0'
@@ -40,7 +47,9 @@ def search(db,q):
     if q.get('kind'):
         sql+=' AND c.kind=?'
         args.append(q['kind'])
-    if q.get('comments')=='1':sql+=' AND EXISTS(SELECT 1 FROM operational_comment k WHERE k.ci=c.id)'
+    if q.get('comments')=='1':
+        register_comment_filter(db)
+        sql+=' AND EXISTS(SELECT 1 FROM operational_comment k WHERE k.ci=c.id AND meaningful_comment(k.body))'
     if q.get('exceptions')=='1':sql+=' AND EXISTS(SELECT 1 FROM monitoring_exception k WHERE k.ci=c.id)'
     if q.get('lifecycle'):
         if q['lifecycle']=='Conflict':
@@ -58,14 +67,18 @@ def search(db,q):
     # Bind ranking separately from the count query.
     start=max(0,int(q.get('offset',0)))
     size=max(1,min(100,int(q.get('limit',30))))
+    if suggest:
+        size=min(size,8)
     total=db.execute('SELECT count(*) FROM ('+sql+')',args).fetchone()[0]
     order=""" CASE WHEN lower(c.name)=? THEN 0 WHEN EXISTS (SELECT 1 FROM alias a WHERE a.ci=c.id AND a.value=?) THEN 1 WHEN instr(lower(c.name),?)=1 THEN 2 ELSE 3 END, c.kind='Retired VM', c.name COLLATE NOCASE,c.kind,c.id"""
     items=rows(db,sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',(*args,s,s,s,size,start))
     from .enrich import attach
     for c in items:
-        attach(db,c)
         r=db.execute("SELECT value FROM alias WHERE ci=? AND role='Primary IP' ORDER BY value LIMIT 1",(c['id'],)).fetchone()
         c['address']=r[0] if r else ''
+        if suggest:
+            continue
+        attach(db,c)
         r=db.execute('SELECT s.title,r.excel_row FROM origin o JOIN record r ON o.record=r.id JOIN sheet s ON s.id=r.sheet WHERE o.ci=? ORDER BY o.record LIMIT 1',(c['id'],)).fetchone()
         c['reference']=f'{r[0]} · {r[1]}' if r else ''
         if s:

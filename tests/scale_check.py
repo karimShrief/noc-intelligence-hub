@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+from concurrent.futures import ThreadPoolExecutor
 import statistics
 import tempfile
 import time
@@ -11,7 +12,7 @@ def main():
         p=Path(tmp);inputs=fixtures(p);server=Running(p)
         try:
             w=load_workbook(inputs['Inventory'][1]);s=w['SDD (Shared-Internal)'];headers=[c.value for c in s[1]]
-            for i in range(10000):
+            for i in range(12000):
                 name=f'load-fixture-{i:05}'
                 row={'Server Host Name':name,'vCenter VM Name':'alias-'+name,'Environment':'Synthetic',
                      'Server IP Address':f'198.18.{i//254}.{i%254+1}','Virtual / Physical':'Virtual','Service Owner':'Synthetic load team'}
@@ -25,5 +26,13 @@ def main():
                 t=time.perf_counter();result=server.agent.get('search',q=term)
                 assert result['total']>0;durations.append((time.perf_counter()-t)*1000)
             print('20 complete HTTP searches; median %.1f ms; maximum %.1f ms.'%(statistics.median(durations),max(durations)))
+            def suggestions(i):
+                agent=Client(server.port);agent.signin('test-agent',server.rp)
+                result=agent.get('search',q='load-fixture',suggest=1,limit=80)
+                assert result['total'] >= 12000 and len(result['items']) == 8
+                assert all('ownership' not in row for row in result['items'])
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(suggestions, range(4)))
+            print('Four concurrent agent sessions returned eight suggestions each.')
         finally:server.close()
 if __name__=='__main__':main()

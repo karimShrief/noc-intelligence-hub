@@ -118,7 +118,7 @@ def run(port):
             assert 'Data management' not in b.js("document.querySelector('nav').innerText")
             action("location.hash='manage'");contains('Operational overview')
             nav('CI Explorer');b.fill('main input[type=search]','migration');contains('Pending migration <fixture>')
-            assert b.js("getComputedStyle(document.querySelector('.comment')).fontWeight")=='700'
+            assert b.js("getComputedStyle(document.querySelector('.comment')).fontWeight")=='400'
             assert b.js("document.querySelectorAll('fixture').length")==0
             b.button('test-api-01');contains('Monitoring exception · CPU');contains('Test contact')
             action("document.querySelector('.comment').textContent='Temporary local edit'")

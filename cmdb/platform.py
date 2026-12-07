@@ -28,13 +28,14 @@ READ={'search':queries.search,'ci':queries.detail,'origins':queries.origins,'nei
 LOG=logging.getLogger('noc')
 
 def statistics(db):
+    queries.register_comment_filter(db)
     result=queries.stats(db)
     metrics={name:db.execute(sql).fetchone()[0] for name,sql in {
         'Active inventory records':"SELECT count(*) FROM inventory_status WHERE state='Active inventory'",
         'Decommissioned records':"SELECT count(*) FROM inventory_status WHERE state='Decommissioned'",
         'Internal / shared':"SELECT count(*) FROM ci WHERE scope='Internal / shared'",
         'External entity':"SELECT count(*) FROM ci WHERE scope='External entity'",
-        'CIs with comments':'SELECT count(DISTINCT ci) FROM operational_comment',
+        'CIs with comments':'SELECT count(DISTINCT ci) FROM operational_comment WHERE meaningful_comment(body)',
         'Websites':"SELECT count(*) FROM ci WHERE kind='Website'",
         'Missing physical labels':"SELECT count(*) FROM cable_label WHERE status='MISSING LABEL'",
         'Lifecycle conflict pairs':'SELECT count(*) FROM lifecycle_conflict',
